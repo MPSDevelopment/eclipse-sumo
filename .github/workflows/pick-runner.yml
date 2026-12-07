@@ -1,0 +1,94 @@
+name: pick runner
+
+# Called as the first job of every workflow. With "auto", Linux and Windows jobs run on our self-hosted runners;
+# GitHub-hosted runners are only the fallback. An online runner, idle or busy, keeps the jobs on it (a busy one
+# just queues them), an offline one sends them to GitHub-hosted runners.
+# Reading org runners needs RUNNER_STATUS_TOKEN (fine-grained PAT, organization permission "Self-hosted runners:
+# Read"); GITHUB_TOKEN cannot. Without it, or when the API call fails, the jobs stay self-hosted.
+# This job itself always runs GitHub-hosted: it has to work while the self-hosted runners are down.
+on:
+  workflow_call:
+    inputs:
+      requested:
+        description: "auto, self-hosted or github-hosted"
+        type: string
+        default: auto
+    outputs:
+      linux:
+        description: "runs-on JSON for Linux jobs"
+        value: ${{ jobs.pick.outputs.linux }}
+      windows:
+        description: "runs-on JSON for Windows jobs"
+        value: ${{ jobs.pick.outputs.windows }}
+      macos:
+        description: "runs-on JSON for macOS (Apple Silicon) jobs"
+        value: ${{ jobs.pick.outputs.macos }}
+
+# This workflow uses RUNNER_STATUS_TOKEN only; the job token gets no rights
+permissions: {}
+
+jobs:
+  pick:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      linux: ${{ steps.pick.outputs.linux }}
+      windows: ${{ steps.pick.outputs.windows }}
+      macos: ${{ steps.pick.outputs.macos }}
+    steps:
+      - name: Pick self-hosted or GitHub-hosted runners
+        id: pick
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          REQUESTED: ${{ inputs.requested }}
+        run: |
+          status_known=false
+          runners=""
+          if [ "$REQUESTED" = "auto" ]; then
+            if [ -z "$GH_TOKEN" ]; then
+              echo "::warning::RUNNER_STATUS_TOKEN is not set, cannot check the self-hosted runners; using them anyway"
+            elif ! runners=$(gh api --paginate "orgs/$GITHUB_REPOSITORY_OWNER/actions/runners?per_page=100" \
+                --jq '.runners[] | [.name, .status, (.busy | tostring), ([.labels[].name] | join(","))] | @tsv'); then
+              echo "::warning::Could not read the self-hosted runner status; using them anyway"
+            else
+              status_known=true
+              echo "Self-hosted runners visible to RUNNER_STATUS_TOKEN (name, status, busy, labels):"
+              echo "${runners:-  none}"
+            fi
+          fi
+
+          # The saas label alone identifies the VPN Linux runner; on Windows the generic labels also match the
+          # saas runner saas-1, which has no build tools, so the native builds need their own win-build label
+          # (WIN-RUNNER-01-01..03; the old windows-runner keeps darts-native and no longer gets these jobs). macOS is
+          # the same: mac-build (mac-build, mac-build-2, mac-build-3 on the Mac Studio Loki).
+          # The fifth argument is what auto means for that OS: self-hosted for both (owner, 2026-11-27: the
+          # servers have battery backup now and our own runners take priority). On 2026-10-27 Linux jobs were
+          # 2-8x slower on the saas runner than GitHub-hosted (cache upload/restore over its network, slower
+          # Docker build); pass github-hosted here to go back. The Windows native build is ~4x faster self-hosted.
+          choose() {
+            local name="$1" label="$2" choice="$3" hosted="$4" auto="$5" online="" where
+            if [ "$REQUESTED" = "github-hosted" ] || { [ "$REQUESTED" = "auto" ] && [ "$auto" = "github-hosted" ]; }; then
+              choice="$hosted"
+            elif [ "$status_known" = true ]; then
+              online=$(printf '%s\n' "$runners" | awk -F '\t' -v label="$label" \
+                '$2 == "online" && ("," $4 ",") ~ ("," label ",") { printf "%s%s (%s)", sep, $1, ($3 == "true" ? "busy" : "idle"); sep = ", " }')
+              if [ -z "$online" ]; then
+                echo "::notice::No online '$label' runner, $name jobs run on GitHub-hosted $hosted"
+                choice="$hosted"
+              fi
+            fi
+            if [ "$choice" = "$hosted" ]; then
+              where="GitHub-hosted"
+            elif [ -n "$online" ]; then
+              where="$online"
+            else
+              where="status unknown"
+            fi
+            echo "$name jobs run on: $choice - $where" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "$name=$choice" >> "$GITHUB_OUTPUT"
+          }
+
+          choose linux saas '["self-hosted", "Linux", "X64", "saas"]' '"ubuntu-24.04"' self-hosted
+          choose windows win-build '["self-hosted", "Windows", "X64", "win-build"]' '"windows-latest"' self-hosted
+          choose macos mac-build '["self-hosted", "macOS", "ARM64", "mac-build"]' '"macos-15"' self-hosted
