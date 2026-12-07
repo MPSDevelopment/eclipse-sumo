@@ -28,6 +28,7 @@ __pycache__
 *.res
 *.ipch
 .vscode
+.idea
 *.aps
 .gdb_history
 .env
