@@ -19,12 +19,6 @@ permissions:
   contents: read
 
 jobs:
-  # macOS runs on the self-hosted mac-build runners (Mac Studio) and falls back to GitHub-hosted macos-15 when none
-  # is online; Windows and Linux stay GitHub-hosted.
-  pick-runner:
-    uses: ./.github/workflows/pick-runner.yml
-    secrets: inherit
-
   windows:
     runs-on: windows-latest
     env:
@@ -197,8 +191,7 @@ jobs:
 
   macos:
     # Apple Silicon. For development and test machines only; a failure here does not stop the release
-    needs: pick-runner
-    runs-on: ${{ fromJSON(needs.pick-runner.outputs.macos) }}
+    runs-on: macos-15
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
