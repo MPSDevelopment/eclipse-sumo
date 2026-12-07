@@ -19,6 +19,12 @@ permissions:
   contents: read
 
 jobs:
+  # macOS runs on the self-hosted mac-build runners (Mac Studio) and falls back to GitHub-hosted macos-15 when none
+  # is online; Windows and Linux stay GitHub-hosted.
+  pick-runner:
+    uses: ./.github/workflows/pick-runner.yml
+    secrets: inherit
+
   windows:
     runs-on: windows-latest
     env:
@@ -189,8 +195,63 @@ jobs:
         name: linux
         path: dist
 
+  macos:
+    # Apple Silicon. For development and test machines only; a failure here does not stop the release
+    needs: pick-runner
+    runs-on: ${{ fromJSON(needs.pick-runner.outputs.macos) }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        filter: tree:0
+
+    - name: Dependencies
+      run: brew install ninja xerces-c proj openssl@3 dylibbundler
+
+    - name: Build
+      run: |
+        cmake -Bbuild -GNinja -DCMAKE_BUILD_TYPE=Release -DCHECK_OPTIONAL_LIBS=OFF -DENABLE_FOX=OFF \
+          -DENABLE_JAVA_BINDINGS=OFF -DENABLE_PYTHON_BINDINGS=OFF -DENABLE_CS_BINDINGS=OFF -DENABLE_NETEDIT=OFF \
+          -DENABLE_FMI=OFF -DENABLE_GTEST=OFF -DENABLE_PARQUET=OFF \
+          -DSUMO_KEYRING=ON -DSUMO_HARDENED=ON -DOPENSSL_USE_STATIC_LIBS=TRUE \
+          -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+        cmake --build build --target sumo keyring_encrypt
+
+    - name: Keyring tests
+      run: ctest --test-dir build -L keyring --output-on-failure
+
+    - name: No OpenSSL shared library dependency
+      run: |
+        otool -L bin/sumo
+        if otool -L bin/sumo | grep -Eq 'libcrypto|libssl'; then echo "sumo must link OpenSSL statically"; exit 1; fi
+
+    # The Homebrew libraries sumo loads are copied next to it (libs/) and its load paths rewritten, so the folder
+    # runs on a Mac without Homebrew; rewriting breaks the signatures, so everything is signed ad hoc again
+    - name: Collect
+      run: |
+        mkdir -p dist/macos-arm64
+        cp bin/sumo dist/macos-arm64/sumo
+        strip dist/macos-arm64/sumo
+        dylibbundler -od -b -x dist/macos-arm64/sumo -d dist/macos-arm64/libs -p @executable_path/libs/
+        codesign --force --sign - dist/macos-arm64/libs/*.dylib dist/macos-arm64/sumo
+        otool -L dist/macos-arm64/sumo
+        if otool -L dist/macos-arm64/sumo | grep -q '/opt/homebrew'; then echo "sumo still loads a Homebrew path"; exit 1; fi
+        # hardened: refuses to run without a keyring
+        set +e
+        out="$(dist/macos-arm64/sumo --version < /dev/null 2>&1)"; code=$?
+        set -e
+        echo "$out" | head -5
+        echo "exit code $code"
+
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: macos
+        path: dist
+
   release:
-    needs: [windows, linux]
+    needs: [windows, linux, macos]
+    # The macOS build is optional: the release is made from Windows and Linux alone when it failed
+    if: ${{ always() && needs.windows.result == 'success' && needs.linux.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -215,6 +276,12 @@ jobs:
         cp -r artifacts/windows/third-party "pkg/$name/third-party"
         cp -r artifacts/linux/linux "pkg/$name/linux"
         chmod +x "pkg/$name/linux/sumo"
+        if [ -f artifacts/macos/macos-arm64/sumo ]; then
+          cp -r artifacts/macos/macos-arm64 "pkg/$name/macos-arm64"
+          chmod +x "pkg/$name/macos-arm64/sumo"
+        else
+          echo "::warning::no macOS build in this release"
+        fi
         cp LICENSE "pkg/$name/LICENSE-EPL-2.0.txt"
         cp NOTICE.md FORK.md "pkg/$name/"
         # every shipped file, executables and DLLs included, so DARTS can pin all of them
@@ -230,4 +297,4 @@ jobs:
         name: ${{ steps.package.outputs.name }}
       run: |
         gh release create "mps-${GITHUB_RUN_NUMBER}" "$name.zip" --target "$GITHUB_SHA" --title "$name" \
-          --notes "Hardened sumo (Windows, Linux), netconvert and plain sumo-gui with --keyring-stdin. Built from $GITHUB_SHA. SHA256SUMS inside the zip."
+          --notes "Hardened sumo (Windows, Linux, macOS arm64 when its build passed), netconvert and plain sumo-gui with --keyring-stdin. Built from $GITHUB_SHA. SHA256SUMS inside the zip."
