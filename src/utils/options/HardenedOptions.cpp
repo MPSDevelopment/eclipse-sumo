@@ -37,7 +37,7 @@ namespace {
 const std::set<std::string> ALLOWED = {
     "configuration-file", "net-file", "route-files", "additional-files",
     "remote-port", "num-clients",
-    "step-length", "begin", "end", "seed", "random",
+    "step-length", "begin", "end", "seed", "random", "scale",
     "time-to-teleport", "collision.action", "collision.check-junctions", "default.speeddev",
     "ignore-route-errors", "max-depart-delay",
     "no-step-log", "no-warnings", "verbose", "duration-log.disable",

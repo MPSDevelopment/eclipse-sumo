@@ -42,7 +42,7 @@ CMake options:
   - answers TraCI `load` (CMD_LOAD) and `simulation.saveState` with a TraCI error (`... is disabled in this build.`),
   - accepts only an allowlist of options (`HardenedOptions`, `src/utils/options`). Every option set to a
     non-default value, on the command line or in the `.sumocfg`, must be one of: configuration-file, net-file,
-    route-files, additional-files, remote-port, num-clients (1 only), step-length, begin, end, seed, random,
+    route-files, additional-files, remote-port, num-clients (1 only), step-length, begin, end, seed, random, scale,
     time-to-teleport, collision.action, collision.check-junctions, default.speeddev, ignore-route-errors,
     max-depart-delay, no-step-log, no-warnings, verbose (off only), duration-log.disable, log, message-log,
     error-log (`--keyring-stdin` is consumed before option parsing). Anything else exits 1 with
