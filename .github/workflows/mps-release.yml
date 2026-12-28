@@ -42,7 +42,8 @@ jobs:
         gh release download "$SUMOLIBRARIES_TAG" --repo DLR-TS/SUMOLibraries \
           --pattern "SUMOLibraries-$SUMOLIBRARIES_TAG.zip" --output "$RUNNER_TEMP/SUMOLibraries.zip"
         echo "$SUMOLIBRARIES_SHA256  $RUNNER_TEMP/SUMOLibraries.zip" | sha256sum -c -
-        unzip -q -o "$RUNNER_TEMP/SUMOLibraries.zip"
+        # Windows' own tar reads zips; the runner image has no unzip any more (2026-12-28)
+        /c/Windows/System32/tar.exe -xf "$(cygpath -w "$RUNNER_TEMP/SUMOLibraries.zip")"
         dir="$(find "$PWD" -maxdepth 1 -type d -name 'SUMOLibraries*' | head -1)"
         echo "SUMO_LIBRARIES=$(cygpath -m "$dir")" >> "$GITHUB_ENV"
 
